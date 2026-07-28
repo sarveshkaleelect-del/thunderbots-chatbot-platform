@@ -84,6 +84,23 @@ class Settings(BaseSettings):
     GEMINI_DEFAULT_MODEL: str = "gemini-2.5-flash"
 
     # ── KNOWLEDGE BASE ─────────────────────────────────────────────────
+    # ROOT CAUSE FIX (production "Could not reach the vector database at
+    # localhost:8001"): CHROMA_MODE="embedded" (the default) runs ChromaDB
+    # in-process via chromadb.PersistentClient, persisting to
+    # CHROMA_PERSIST_DIR on local disk — no separate ChromaDB server to
+    # deploy, configure, or keep alive. This is what get_chroma_client()
+    # in app/knowledge/pipeline.py uses by default.
+    #
+    # Set CHROMA_MODE="http" only if you deliberately run a standalone
+    # Chroma server (local docker-compose, a shared Chroma instance, Chroma
+    # Cloud, etc.) — in that mode CHROMA_HOST/CHROMA_PORT below are used
+    # exactly as before.
+    CHROMA_MODE: str = "embedded"
+    # On Render (or any platform that wipes local disk on redeploy), mount
+    # a persistent Disk at this exact path so uploaded Knowledge Base
+    # documents survive redeploys instead of vanishing each time.
+    CHROMA_PERSIST_DIR: str = "/tmp/thunderbots_chroma"
+    # Only used when CHROMA_MODE="http".
     CHROMA_HOST: str = "localhost"
     CHROMA_PORT: int = 8001
     CHROMA_COLLECTION: str = "thunderbots_kb"

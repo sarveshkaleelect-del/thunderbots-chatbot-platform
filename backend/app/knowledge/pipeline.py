@@ -532,20 +532,60 @@ async def generate_embeddings(
 
 # ── ChromaDB Helpers ──────────────────────────────────────────────────────────
 
-def _get_chroma_sync() -> chromadb.HttpClient:
+def get_chroma_client() -> chromadb.ClientAPI:
     """
-    FIX: Always reads CHROMA_HOST/PORT at call time (not at import time).
-    This means Docker env overrides (CHROMA_PORT=8000) are respected.
-    FIX v5: Explicit settings disable telemetry (which can hang/fail in
-    sandboxed or offline environments) and set a short connect timeout so
-    a misconfigured CHROMA_HOST fails fast with a clear error instead of
-    hanging until the caller's own timeout.
+    ROOT CAUSE FIX (production "Could not reach the vector database (ChromaDB)
+    at localhost:8001" errors on Render/most single-service PaaS deploys):
+
+    ChromaDB previously always used chromadb.HttpClient, which requires a
+    SEPARATE, always-running ChromaDB server process reachable over the
+    network at CHROMA_HOST:CHROMA_PORT. Nothing in this codebase ever
+    deploys that second service automatically — an operator has to stand
+    one up by hand — so on any platform where that extra step wasn't done
+    (Render web service with no companion ChromaDB service, a single
+    Docker container, etc.) CHROMA_HOST silently fell back to its
+    "localhost" default and every Knowledge Base upload failed with a
+    connection error, even though the rest of the app was fully deployed
+    and otherwise healthy.
+
+    Fix: default to chromadb.PersistentClient, which embeds ChromaDB
+    in-process and persists its index to local disk
+    (settings.CHROMA_PERSIST_DIR) — no second service, no network hop, no
+    "is the container running" failure mode at all. This is the default
+    (CHROMA_MODE="embedded").
+
+    CHROMA_MODE="http" is kept for anyone who deliberately runs a
+    standalone Chroma server (e.g. local docker-compose, or a managed
+    Chroma Cloud instance) and explicitly opts into it — behavior in that
+    mode is unchanged from before.
+
+    FIX: Always reads settings at call time (not at import time), so env
+    overrides are respected without an app restart being required to
+    pick up a code change.
     """
-    return chromadb.HttpClient(
-        host=settings.CHROMA_HOST,
-        port=settings.CHROMA_PORT,
+    if settings.CHROMA_MODE == "http":
+        # FIX v5: Explicit settings disable telemetry (which can hang/fail
+        # in sandboxed or offline environments) and set a short connect
+        # timeout so a misconfigured CHROMA_HOST fails fast with a clear
+        # error instead of hanging until the caller's own timeout.
+        return chromadb.HttpClient(
+            host=settings.CHROMA_HOST,
+            port=settings.CHROMA_PORT,
+            settings=chromadb.config.Settings(anonymized_telemetry=False),
+        )
+    # "embedded" (default): no network, no second service, no localhost
+    # dependency — data lives on disk at CHROMA_PERSIST_DIR. The directory
+    # is created at startup in main.py (mirrors UPLOAD_DIR handling).
+    return chromadb.PersistentClient(
+        path=settings.CHROMA_PERSIST_DIR,
         settings=chromadb.config.Settings(anonymized_telemetry=False),
     )
+
+
+# Backward-compatible internal alias — every call site in this module was
+# written against this name; keeping it avoids touching four unrelated call
+# sites purely to satisfy a rename.
+_get_chroma_sync = get_chroma_client
 
 
 def _wrap_chroma_error(e: Exception, collection_name: str) -> ValueError:
@@ -604,10 +644,17 @@ def _wrap_chroma_error(e: Exception, collection_name: str) -> ValueError:
         )
 
     if "Connection" in name or "connect" in raw.lower() or not raw:
+        if settings.CHROMA_MODE == "http":
+            return ValueError(
+                f"Could not reach the vector database (ChromaDB) at "
+                f"{settings.CHROMA_HOST}:{settings.CHROMA_PORT}. "
+                f"Make sure the ChromaDB container/service is running and reachable."
+            )
         return ValueError(
-            f"Could not reach the vector database (ChromaDB) at "
-            f"{settings.CHROMA_HOST}:{settings.CHROMA_PORT}. "
-            f"Make sure the ChromaDB container/service is running and reachable."
+            f"Could not open the local vector database at "
+            f"'{settings.CHROMA_PERSIST_DIR}'. Make sure this path is writable "
+            f"by the backend process (on Render, mount a persistent disk at "
+            f"this path so Knowledge Base data survives redeploys)."
         )
     return ValueError(f"Vector database error while processing collection '{collection_name}': {raw}")
 

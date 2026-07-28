@@ -92,17 +92,13 @@ async def _check_redis() -> dict:
 
 async def _check_chromadb() -> dict:
     def _heartbeat():
-        import chromadb
-        client = chromadb.HttpClient(
-            host=settings.CHROMA_HOST,
-            port=settings.CHROMA_PORT,
-            settings=chromadb.config.Settings(anonymized_telemetry=False),
-        )
-        return client.heartbeat()
+        from app.knowledge.pipeline import get_chroma_client
+        return get_chroma_client().heartbeat()
 
+    mode_label = "embedded (local disk)" if settings.CHROMA_MODE != "http" else f"{settings.CHROMA_HOST}:{settings.CHROMA_PORT}"
     try:
         await asyncio.wait_for(asyncio.to_thread(_heartbeat), timeout=STATUS_CHECK_TIMEOUT)
-        return {"name": "ChromaDB", "status": "operational", "detail": "Vector store responding"}
+        return {"name": "ChromaDB", "status": "operational", "detail": f"Vector store responding ({mode_label})"}
     except Exception as e:
         return {"name": "ChromaDB", "status": "down", "detail": str(e)[:150]}
 

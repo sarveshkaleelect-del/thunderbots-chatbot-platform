@@ -316,6 +316,12 @@ mimetypes.add_type("image/webp", ".webp")  # defensive — some minimal base ima
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
+# ROOT CAUSE FIX: embedded ChromaDB (default CHROMA_MODE) persists its index
+# to disk at CHROMA_PERSIST_DIR via chromadb.PersistentClient — ensure that
+# directory exists before any Knowledge Base request tries to open it,
+# exactly like UPLOAD_DIR above. Harmless no-op when CHROMA_MODE="http".
+os.makedirs(settings.CHROMA_PERSIST_DIR, exist_ok=True)
+
 
 # ── Clean deploy URL alias: https://domain.ai/b/{slug} -> /chat/{slug} ────────
 # The frontend owns /chat/[slug] as the canonical public chat route; /b/{slug}
