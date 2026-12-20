@@ -43,11 +43,17 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (res) => res,
   (err: AxiosError) => {
+    // FIX (public chat link): only treat a 401 as "session expired" when the
+    // visitor actually has a token AND is not on a public page. Anonymous
+    // visitors of /chat/<slug>, /shop, etc. have no token, so a background
+    // 401 (e.g. tutorial progress) must never bounce them to /login.
+    const PUBLIC_PREFIXES = ['/login', '/register', '/forgot-password', '/reset-password', '/chat', '/shop', '/widget', '/legal', '/about', '/contact']
+    const hadToken = typeof window !== 'undefined' && !!localStorage.getItem('tb_token')
     if (
       err.response?.status === 401 &&
       typeof window !== 'undefined' &&
-      !window.location.pathname.startsWith('/login') &&
-      !window.location.pathname.startsWith('/register')
+      hadToken &&
+      !PUBLIC_PREFIXES.some(p => window.location.pathname.startsWith(p))
     ) {
       // Clear token and redirect — session has expired
       localStorage.removeItem('tb_token')
