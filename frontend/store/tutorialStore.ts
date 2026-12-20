@@ -68,6 +68,9 @@ export const useTutorialStore = create<TutorialStore>((set, get) => ({
   hydrate: async () => {
     const local = readLocal()
     set({ progress: local, hydrated: true })
+    // FIX (public chat link): anonymous visitors have no token — skip the
+    // authenticated backend call entirely (localStorage is enough for them).
+    if (typeof window !== 'undefined' && !window.localStorage.getItem('tb_token')) return
     // Reconcile with backend in the background — a completed/skipped
     // tutorial on the server (e.g. on another device) should also stay
     // hidden here, but never downgrade a locally-completed one.
